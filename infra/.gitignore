@@ -4,3 +4,5 @@ inference/local.env
 .state/
 bench/results/
 metrics/
+gateway/.env.api
+panel/.env

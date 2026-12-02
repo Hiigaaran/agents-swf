@@ -1,0 +1,116 @@
+# =============================================================================
+# Gateway LiteLLM — PERFIL API (modelos comerciales)
+#
+# Los agentes siguen llamando a http://localhost:4000/v1 con nombres lógicos.
+# Este archivo solo decide a qué proveedor va cada nombre.
+#
+#   Nombre lógico   Rol(es)                         Modelo
+#   ─────────────   ─────────────────────────────   ─────────────────────────
+#   arquitecto      Arquitecto                      Claude Opus 5.5
+#   planificacion   Requerimientos, Líder de dev    Claude Sonnet 5.5
+#   codigo          Desarrollador                   DeepSeek V4 Pro
+#   qa              QA (escribir tests, diagnosticar) DeepSeek V4 Flash
+#   escalamiento    Dev cuando QA falla 2 veces     Claude Sonnet 5.5
+#   razonamiento    Alias de compatibilidad (bench, smoke-test) → Sonnet 5.5
+#
+# Precios de referencia (USD / millón de tokens, verificados 2026-12-02;
+# DeepSeek con tarifa de HORA PUNTA para no subestimar el gasto). Revísalos:
+#   - https://platform.claude.com/docs/en/about-claude/pricing
+#   - https://api-docs.deepseek.com/quick_start/pricing
+#
+# MODO "SOLO ANTHROPIC" (si el código no puede salir hacia DeepSeek/China):
+#   cambia `codigo` y `qa` a anthropic/claude-haiku-5-5 (bloque comentado abajo).
+# =============================================================================
+
+model_list:
+  # ---------------------------------------------------------------- Anthropic
+  - model_name: arquitecto
+    litellm_params:
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 16000
+    model_info:
+      input_cost_per_token: 0.000004            # $4 / MTok
+      output_cost_per_token: 0.00002            # $20 / MTok
+      cache_read_input_token_cost: 0.0000002    # $0.20 / MTok
+      cache_creation_input_token_cost: 0.000005 # $5 / MTok
+
+  - model_name: planificacion
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 16000
+    model_info: &sonnet_cost
+      input_cost_per_token: 0.000002              # $2 / MTok
+      output_cost_per_token: 0.00001              # $10 / MTok
+      cache_read_input_token_cost: 0.0000001      # $0.10 / MTok
+      cache_creation_input_token_cost: 0.0000025  # $2.50 / MTok
+
+  - model_name: escalamiento
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 16000
+    model_info: *sonnet_cost
+
+  - model_name: razonamiento          # alias: bench/ y smoke-test.sh lo usan
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 16000
+    model_info: *sonnet_cost
+
+  # ----------------------------------------------------------------- DeepSeek
+  # DeepSeek cachea automáticamente los prefijos repetidos (≥ 1.024 tokens):
+  # mantén el system prompt y los artefactos al INICIO y sin cambios entre llamadas.
+  - model_name: codigo
+    litellm_params:
+      model: deepseek/deepseek-v4-pro
+      api_key: os.environ/DEEPSEEK_API_KEY
+      max_tokens: 16000
+    model_info:
+      input_cost_per_token: 0.00000132          # $1.32 / MTok (punta)
+      output_cost_per_token: 0.00000396         # $3.96 / MTok (punta)
+      cache_read_input_token_cost: 0.000000044  # $0.044 / MTok (punta)
+
+  - model_name: qa
+    litellm_params:
+      model: deepseek/deepseek-v4-flash
+      api_key: os.environ/DEEPSEEK_API_KEY
+      max_tokens: 8000
+    model_info:
+      input_cost_per_token: 0.0000003           # $0.30 / MTok (punta)
+      output_cost_per_token: 0.0000012          # $1.20 / MTok (estimado punta)
+      cache_read_input_token_cost: 0.000000006  # $0.006 / MTok (punta)
+
+  # --------------------------------------------- Modo "solo Anthropic" (opcional)
+  # - model_name: codigo
+  #   litellm_params:
+  #     model: anthropic/claude-haiku-5-5
+  #     api_key: os.environ/ANTHROPIC_API_KEY
+  #     max_tokens: 16000
+  #   model_info:
+  #     input_cost_per_token: 0.0000001         # $0.10 / MTok (prompts ≤ 100K)
+  #     output_cost_per_token: 0.0000005        # $0.50 / MTok
+  #     cache_read_input_token_cost: 0.00000001
+
+litellm_settings:
+  # Inserta automáticamente los puntos de caché de Anthropic (system prompt y
+  # contexto estable). Es lo que hace barato el ciclo Dev↔QA.
+  enable_anthropic_prompt_caching: true
+  drop_params: true
+  num_retries: 2
+  request_timeout: 600
+  # Si un proveedor falla (caída, rate limit), sube de nivel en vez de detener la fábrica.
+  fallbacks:
+    - codigo: ["escalamiento"]
+    - qa: ["planificacion"]
+  # Tope de gasto global. REQUIERE la base de datos (docker-compose.gateway.api.yml):
+  # sin base de datos LiteLLM no lo aplica.
+  max_budget: 30          # USD por periodo: ajústalo a tu presupuesto
+  budget_duration: 30d
+  timezone: America/Santiago
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL     # gasto por modelo, por clave y por día

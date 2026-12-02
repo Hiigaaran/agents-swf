@@ -1,13 +1,17 @@
 # agents-swf
 
 Implementación de una *software factory* basada en orquestación de agentes de IA que
-cubre el ciclo de desarrollo completo, pensada para correr con **modelos open-weight
-self-hosted**: primero en GPU arrendada y luego en hardware propio.
+cubre el ciclo de desarrollo completo. Tiene dos modalidades que comparten la misma
+arquitectura y cambian solo la configuración del gateway:
 
-> **Estado (2026-11-14):** análisis de viabilidad y arquitectura cerrados. La
-> infraestructura de inferencia de la Fase 1 (GPU arrendada) está implementada en
-> [`infra/`](infra/) y probada contra un entorno simulado. **Falta la primera corrida
-> sobre una GPU real** y la orquestación de los agentes.
+- **Perfil local / arriendo:** modelos open-weight self-hosted, primero en GPU arrendada y luego en hardware propio.
+- **Perfil API:** modelos comerciales (Anthropic + DeepSeek), la opción que se explorará en profundidad.
+
+> **Estado (2026-12-02):** análisis de viabilidad y arquitectura cerrados. Están
+> implementados en [`infra/`](infra/) el perfil de GPU arrendada (probado contra un
+> entorno simulado) y el **perfil API** con modelos comerciales. Falta la primera
+> corrida real y el orquestador que encadena los roles. Ejemplo completo del perfil
+> API: [`docs/ejemplo-api-paso-a-paso.md`](docs/ejemplo-api-paso-a-paso.md).
 
 ---
 
@@ -41,8 +45,8 @@ agente especializado:
 | **QA** | Verifica que lo implementado cumpla el spec **y** el requerimiento original, con tests ejecutables. |
 
 Restricciones del proyecto:
-- Modelos **open-weight** servidos por nosotros (sin depender de APIs de terceros en el flujo normal).
-- Partir arrendando GPU para validar y medir, y pasar a hardware propio solo cuando los datos lo justifiquen.
+- Perfil local: modelos **open-weight** servidos por nosotros; partir arrendando GPU y pasar a hardware propio solo cuando los datos lo justifiquen.
+- Perfil API: buen resultado al menor costo posible, con tope de gasto y sin acoplar los agentes a un proveedor.
 
 ---
 
@@ -60,6 +64,10 @@ Restricciones del proyecto:
 | Sandbox de ejecución (OpenHands) | ⏳ Pendiente | |
 | CI determinista como *Definition of Done* | ⏳ Pendiente | |
 | Fase 2/3 (híbrido / local) | ⏳ Pendiente (scripts listos) | `infra/scripts/use-local.sh` |
+| **Perfil API** (gateway + gasto en PostgreSQL) | 🟡 Implementado, sin corrida real | [§7.1](#71-perfil-api-modelos-comerciales) |
+| Composición declarativa de roles | 🟡 Definida | [`infra/agents/roles.yaml`](infra/agents/roles.yaml) |
+| Orquestador que lee `roles.yaml` | ⏳ Pendiente | [§10](#10-próximos-pasos) |
+| **Panel de seguimiento de agentes** | 🟡 Implementado; esquema probado, servicio sin correr en Docker | [`infra/panel/`](infra/panel/) |
 
 El diagrama de arquitectura vive en un whiteboard de Claude (privado del autor):
 <https://claude.ai/artifact/56cFdmqj36mjwujiB65oFJ>
@@ -191,13 +199,15 @@ infra/
 │   ├── serve.sh                      # arranca vLLM; el MISMO script en el pod y en local
 │   ├── docker-compose.inference.yml  # vLLM local (Fase 2/3)
 │   └── profiles/                     # poc-48gb · poc-24gb · dev-2x24gb
-├── gateway/                          # LiteLLM con nombres lógicos razonamiento / codigo
+├── gateway/                          # LiteLLM: perfil local (litellm_config.yaml) y perfil API (*.api.*)
+├── agents/roles.yaml                 # composición de roles: modelo, entradas, salidas, MCP, puertas
 ├── scripts/
 │   ├── runpod-up.sh / runpod-down.sh # crea / termina el pod y apunta el gateway
 │   ├── auto-stop.sh                  # corte automático (evita pods olvidados)
 │   ├── smoke-test.sh                 # roles + tool calls estructuradas
 │   ├── collect-metrics.sh            # KV cache, tokens y VRAM real
-│   └── use-local.sh                  # cambia el gateway a vLLM local
+│   ├── use-local.sh                  # cambia el gateway a vLLM local
+│   └── use-api.sh                    # prepara el gateway del perfil API
 └── bench/                            # benchmark propio con resultado verificable
 ```
 
@@ -233,6 +243,57 @@ python3 bench/run_bench.py --label poc-48gb
 
 Cada tarea se repite N veces (por defecto 3) y se guardan éxito, latencia y tokens en `bench/results/`.
 
+### 7.1 Perfil API (modelos comerciales)
+
+Misma arquitectura, otro destino para el gateway. Los roles caros planifican y los baratos
+ejecutan, que es donde se gasta la mayor parte de los tokens:
+
+| Nombre lógico | Rol(es) | Modelo | USD / MTok (entrada / salida) |
+|---|---|---|---|
+| `arquitecto` | Arquitecto | Claude Opus 5.5 | 4 / 20 |
+| `planificacion` | Requerimientos, Líder de desarrollo | Claude Sonnet 5.5 | 2 / 10 |
+| `codigo` | Desarrollador | DeepSeek V4 Pro | 0,66–1,32 / 1,98–3,96 (valle–punta) |
+| `qa` | QA (tests primero y verificación) | DeepSeek V4 Flash | 0,15–0,30 / 0,60–1,20 |
+| `escalamiento` | Dev cuando QA falla 2 veces | Claude Sonnet 5.5 | 2 / 10 |
+
+Precios verificados el 2026-12-02; cambian seguido. **Costo estimado por funcionalidad
+pequeña: US$1,2–1,6** (detalle en el [ejemplo paso a paso](docs/ejemplo-api-paso-a-paso.md)).
+
+Lo que lo hace barato:
+- **Caché de prompts:** LiteLLM inserta los puntos de caché de Anthropic y DeepSeek cachea solo; el orden del prompt (rol → artefactos estables → código → instrucción) maximiza aciertos.
+- **Escalamiento por fallas**, no por defecto: Sonnet solo entra si el modelo barato falla dos veces.
+- **QA determinista:** la CI decide; el LLM solo escribe tests y diagnostica.
+- **Tope de gasto** mensual en el gateway (requiere su PostgreSQL) y por funcionalidad en `roles.yaml`.
+
+Modo **solo Anthropic** (si el código no puede ir a DeepSeek): `codigo` y `qa` pasan a
+Claude Haiku 5.5 cambiando un bloque de `gateway/litellm_config.api.yaml`.
+
+```bash
+cd infra
+cp .env.example .env                 # ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, LITELLM_MASTER_KEY
+docker network create fabrica
+./scripts/use-api.sh
+docker compose -f gateway/docker-compose.gateway.api.yml up -d
+./scripts/smoke-test.sh
+python3 bench/run_bench.py --label api-equilibrada
+```
+
+### 7.2 Panel de seguimiento de agentes
+
+Página web en vivo (`http://localhost:8090`) que muestra, por agente, su rol, su modelo, su
+estado (activo, esperando persona, escalado, sin respuesta o sin tarea) y su tarea actual, y
+para el proyecto en curso su **progreso ponderado según la estimación del Líder** (S = 1,
+M = 2, L = 4 puntos; un spec cuenta como terminado solo con CI verde y verificación de QA)
+y el costo real frente al estimado. El orquestador registra cada paso en una base `swf` del
+mismo PostgreSQL del gateway; el panel solo lee y recibe los cambios por `LISTEN/NOTIFY`.
+Detalle y API de registro: [`infra/panel/README.md`](infra/panel/README.md).
+
+```bash
+cd infra
+./scripts/panel-init.sh --demo
+docker compose -f panel/docker-compose.panel.yml up -d --build
+```
+
 ### Cómo se probó
 
 Se probó el flujo completo contra un servidor simulado de RunPod, vLLM y el gateway: creación
@@ -256,6 +317,12 @@ registro de horas y cambio a local. **No se ha ejecutado todavía contra RunPod 
 | D-08 | RunPod Secure Cloud por defecto + network volume para los pesos | El código pasa por la máquina arrendada; no se re-descargan ~35 GB por sesión. |
 | D-09 | BMAD / Spec Kit primero; LangGraph propio después | Validar el flujo con herramientas existentes antes de construir un orquestador. |
 | D-10 | No comprar hardware hasta tener métricas de la Fase 1 | Decidir entre 24 GB, 48 GB o seguir arrendando con datos reales. |
+| D-11 | Explorar en profundidad el perfil API (Anthropic + DeepSeek) | Buen resultado sin invertir en hardware; el gateway permite volver a local sin tocar los agentes. |
+| D-12 | Modelos caros para planificar (Opus/Sonnet) y baratos para ejecutar (DeepSeek V4) | Planificar usa pocos tokens y define la calidad; Dev y QA concentran el volumen. |
+| D-13 | Composición de roles declarativa (`infra/agents/roles.yaml`) | Modelo, entradas, salidas, herramientas MCP, puertas y presupuesto por rol, fuera del código del orquestador. |
+| D-14 | Gasto registrado en PostgreSQL del gateway con tope mensual | Sin base de datos LiteLLM no aplica el tope de gasto. |
+| D-15 | El panel lee el estado desde PostgreSQL (base `swf`) que escribe el orquestador; la lógica de estado y progreso vive en SQL | Una sola fuente de verdad, sin agentes que reporten a una API propia; el panel es reemplazable y se prueba con SQL. |
+| D-16 | Progreso ponderado por puntos de tamaño (S/M/L) y lo en curso con tope de 90 % | Mide contra la estimación de la propia fábrica sin dar por casi listo lo que no pasó QA. |
 
 ---
 
@@ -266,18 +333,21 @@ registro de horas y cambio a local. **No se ha ejecutado todavía contra RunPod 
 - **Tailscale en modo userspace**: si no acepta conexiones entrantes en el pod, usar temporalmente `TUNNEL_MODE=public` (protegido solo por la API key).
 - **Privacidad en la Fase 1**: el código y los prompts pasan por infraestructura de un tercero → usar repos de prueba o datos sintéticos.
 - **Precios de GPU volátiles**: los scripts registran el costo real por hora que informa RunPod en `metrics/sesiones.csv`.
+- **Perfil API — privacidad:** el código pasa por los proveedores; con DeepSeek los datos quedan en China. Alternativa: modo solo Anthropic.
+- **Perfil API — precios cambiantes:** DeepSeek subió precios e introdujo tarifa de hora punta en 2026. Los costos están declarados en `litellm_config.api.yaml` y deben revisarse.
 
 ---
 
 ## 10. Próximos pasos
 
-1. **Primera corrida real con `poc-48gb`**: validar flags, fijar la versión de la imagen de vLLM y registrar VRAM y latencias.
-2. Correr el benchmark con `poc-24gb` y comparar → decidir si 24 GB alcanzan.
-3. Integrar la orquestación: BMAD o Spec Kit apuntando al gateway (`razonamiento` / `codigo`).
-4. Conectar OpenHands como sandbox de Dev/QA.
-5. Definir el pipeline de CI determinista (tests, lint, tipos) como *Definition of Done*.
-6. Ampliar el benchmark a 10–20 tareas reales de la fábrica (incluyendo un CRUD con PostgreSQL como piloto).
-7. Con las métricas: decidir la compra de hardware o seguir arrendando.
+1. **Primera corrida real del perfil API**: smoke test, benchmark y el [ejemplo paso a paso](docs/ejemplo-api-paso-a-paso.md) ejecutado a mano; registrar costo real por paso.
+2. **Orquestador mínimo** (Python) que lea `infra/agents/roles.yaml`, encadene los roles con sus puertas y escalamiento, y registre cada paso con `infra/panel/swf_registro.py`.
+3. Primera corrida real con `poc-48gb`: validar flags, fijar la versión de la imagen de vLLM y registrar VRAM y latencias.
+4. Correr el benchmark con `poc-24gb` y comparar → decidir si 24 GB alcanzan.
+5. Conectar OpenHands como sandbox de Dev/QA.
+6. Definir el pipeline de CI determinista (tests, lint, tipos) como *Definition of Done*.
+7. Ampliar el benchmark a 10–20 tareas reales de la fábrica (incluyendo un CRUD con PostgreSQL como piloto).
+8. Con las métricas: comparar costo por funcionalidad API vs. local y decidir la compra de hardware.
 
 ---
 
@@ -291,3 +361,5 @@ registro de horas y cambio a local. **No se ha ejecutado todavía contra RunPod 
 - [Qwen models local inference hardware guide 2026](https://vibecodehq.pages.dev/blog/qwen-models-local-inference-hardware-guide-2026)
 - [ComputingForGeeks – 128GB local LLM boxes](https://computingforgeeks.com/?p=173981)
 - [RunPod API – Create a Pod](https://docs.runpod.io/api-reference/pods/POST/pods)
+- [Precios Claude](https://platform.claude.com/docs/en/about-claude/pricing) · [Precios DeepSeek](https://api-docs.deepseek.com/quick_start/pricing)
+- [LiteLLM – prompt caching automático](https://docs.litellm.ai/docs/tutorials/prompt_caching) · [LiteLLM – presupuestos](https://docs.litellm.ai/docs/proxy/users)

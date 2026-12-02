@@ -1,0 +1,93 @@
+# =============================================================================
+# Composición de la fábrica de agentes — PERFIL API
+#
+# Contrato declarativo que leerá el orquestador (pendiente de implementar):
+# qué modelo usa cada rol, qué lee, qué escribe, qué herramientas MCP tiene,
+# cuánto puede gastar y qué lo detiene. Los nombres de `modelo` son los nombres
+# lógicos del gateway (gateway/litellm_config.api.yaml).
+#
+# Reglas generales:
+#   - Los agentes NO conversan: cada uno arranca con contexto limpio y solo lee
+#     los artefactos listados en `lee`. Así el prefijo es estable y se cachea.
+#   - Orden del prompt (para maximizar caché): system prompt del rol →
+#     artefactos estables (ADRs, spec) → código/archivos → instrucción del paso.
+#   - Todo artefacto queda versionado en git en el repo del proyecto generado.
+# =============================================================================
+
+version: 1
+
+presupuesto:
+  por_funcionalidad_usd: 3.00     # el orquestador corta y pide intervención humana
+  tope_mensual: "litellm_settings.max_budget del gateway"
+
+roles:
+  requerimientos:
+    modelo: planificacion          # Claude Sonnet 5.5
+    lee: [pedido.md]
+    escribe: [docs/requirements.md]          # historias + criterios AC-xxx verificables
+    herramientas_mcp: []
+    max_tokens_salida: 8000
+    puerta: humano                 # aprobación 1: requerimientos + arquitectura
+
+  arquitecto:
+    modelo: arquitecto             # Claude Opus 5.5
+    lee: [docs/requirements.md, docs/adr/*.md]
+    escribe: [docs/adr/ADR-*.md]             # stack, datos, despliegue, decisiones
+    herramientas_mcp:
+      - postgres_readonly          # inspeccionar esquema existente, si lo hay
+    max_tokens_salida: 12000
+    puerta: humano
+
+  lider_desarrollo:
+    modelo: planificacion          # Claude Sonnet 5.5
+    lee: [docs/requirements.md, docs/adr/*.md]
+    escribe: [specs/SPEC-*.md]               # 1 spec ≈ 1 PR pequeño, con DoD y AC cubiertos
+    herramientas_mcp: [github]     # crea un issue por spec
+    max_tokens_salida: 16000
+    puerta: automatica             # validación de esquema del spec (campos obligatorios)
+
+  qa_tests:                        # QA escribe los tests ANTES que el código
+    modelo: qa                     # DeepSeek V4 Flash
+    lee: [specs/SPEC-*.md, docs/requirements.md]
+    escribe: [tests/]                         # cada test referencia su AC-xxx
+    herramientas_mcp: []
+    max_tokens_salida: 8000
+    puerta: automatica             # los tests deben FALLAR antes de implementar (rojo)
+
+  desarrollador:
+    modelo: codigo                 # DeepSeek V4 Pro
+    harness: openhands             # sandbox Docker; usa el gateway como LLM
+    lee: [specs/SPEC-actual.md, docs/adr/*.md, tests/, src/]
+    escribe: [src/]
+    herramientas_mcp: [github, postgres_dev]
+    max_iteraciones: 40
+    puerta: automatica             # CI: tests + lint + tipos en verde
+
+  qa_verificacion:
+    modelo: qa                     # DeepSeek V4 Flash
+    lee: [salida de CI, specs/SPEC-actual.md, diff del PR]
+    escribe: [reportes/QA-SPEC-*.md]          # qué AC pasan, qué falla y por qué
+    herramientas_mcp: [github]
+    max_tokens_salida: 4000
+
+escalamiento:
+  reintentos_mismo_modelo: 2       # Dev (codigo) recibe el reporte de QA y corrige
+  luego:
+    modelo: escalamiento           # Claude Sonnet 5.5 toma el mismo spec
+    reintentos: 1
+  si_sigue_fallando: humano        # se abre un issue con el reporte de QA
+
+merge:
+  puerta: humano                   # aprobación 2: revisión del PR
+
+servidores_mcp:
+  github:
+    descripcion: "Issues, ramas y PRs del proyecto generado"
+    proyecto: "github/github-mcp-server"
+    permisos: "token fine-grained limitado al repo del proyecto"
+  postgres_readonly:
+    descripcion: "Leer esquema y estadísticas; sin escritura"
+    permisos: "usuario de BD con solo SELECT"
+  postgres_dev:
+    descripcion: "BD efímera del sandbox para migraciones y pruebas"
+    permisos: "BD desechable por PR; nunca producción"
