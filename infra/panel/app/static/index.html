@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de agentes · SWF</title>
+<link rel="stylesheet" href="/static/estilos.css">
+</head>
+<body>
+<main class="contenedor">
+  <header class="cabecera">
+    <div>
+      <h1>Fábrica de agentes · Panel de seguimiento</h1>
+      <p class="sutil" id="actualizado" aria-live="polite">Conectando…</p>
+    </div>
+    <div class="selector">
+      <label for="proyecto">Proyecto</label>
+      <select id="proyecto"></select>
+    </div>
+  </header>
+
+  <section class="tarjeta resumen" aria-label="Proyecto actual">
+    <div class="resumen-principal">
+      <div class="rotulo">Proyecto actual</div>
+      <h2 id="p-nombre">—</h2>
+      <p id="p-detalle" class="detalle"></p>
+      <div class="progreso">
+        <div class="fila"><strong>Progreso ponderado por la estimación</strong><span class="mono" id="p-pct">—</span></div>
+        <div class="barra grande" role="img" id="p-barra-aria"><div id="p-barra"></div><div id="p-barra-curso" class="en-curso"></div></div>
+        <p class="sutil" id="p-puntos"></p>
+      </div>
+    </div>
+    <div class="cifras">
+      <div class="cifra"><span class="sutil">Specs terminados</span><span class="valor" id="c-specs">—</span><span class="sutil">CI en verde y verificados por QA</span></div>
+      <div class="cifra"><span class="sutil">Costo real vs. estimado</span><span class="valor" id="c-costo">—</span><span class="sutil" id="c-costo-det"></span></div>
+      <div class="cifra"><span class="sutil">Necesitan atención</span><span class="valor alerta" id="c-atencion">—</span><span class="sutil" id="c-atencion-det"></span></div>
+    </div>
+  </section>
+
+  <section aria-label="Agentes">
+    <div class="titulo-seccion">
+      <h2>Agentes</h2>
+      <div role="group" aria-label="Filtrar por estado" class="filtros" id="filtros"></div>
+    </div>
+    <div class="grilla-agentes" id="agentes"></div>
+  </section>
+
+  <div class="inferior">
+    <section class="tarjeta epicas" aria-label="Progreso por épica">
+      <h2>Progreso por épica</h2>
+      <div class="tabla-scroll">
+        <table>
+          <thead><tr><th>Épica</th><th>Specs</th><th class="ancho">Avance ponderado</th><th class="der">Costo real / est.</th></tr></thead>
+          <tbody id="epicas"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="tarjeta actividad" aria-label="Actividad reciente">
+      <h2>Actividad reciente</h2>
+      <ol id="eventos"></ol>
+    </section>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

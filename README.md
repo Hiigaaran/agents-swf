@@ -67,6 +67,7 @@ Restricciones del proyecto:
 | **Perfil API** (gateway + gasto en PostgreSQL) | 🟡 Implementado, sin corrida real | [§7.1](#71-perfil-api-modelos-comerciales) |
 | Composición declarativa de roles | 🟡 Definida | [`infra/agents/roles.yaml`](infra/agents/roles.yaml) |
 | Orquestador que lee `roles.yaml` | ⏳ Pendiente | [§10](#10-próximos-pasos) |
+| **Panel de seguimiento de agentes** | 🟡 Implementado; esquema probado, servicio sin correr en Docker | [`infra/panel/`](infra/panel/) |
 
 El diagrama de arquitectura vive en un whiteboard de Claude (privado del autor):
 <https://claude.ai/artifact/56cFdmqj36mjwujiB65oFJ>
@@ -277,6 +278,22 @@ docker compose -f gateway/docker-compose.gateway.api.yml up -d
 python3 bench/run_bench.py --label api-equilibrada
 ```
 
+### 7.2 Panel de seguimiento de agentes
+
+Página web en vivo (`http://localhost:8090`) que muestra, por agente, su rol, su modelo, su
+estado (activo, esperando persona, escalado, sin respuesta o sin tarea) y su tarea actual, y
+para el proyecto en curso su **progreso ponderado según la estimación del Líder** (S = 1,
+M = 2, L = 4 puntos; un spec cuenta como terminado solo con CI verde y verificación de QA)
+y el costo real frente al estimado. El orquestador registra cada paso en una base `swf` del
+mismo PostgreSQL del gateway; el panel solo lee y recibe los cambios por `LISTEN/NOTIFY`.
+Detalle y API de registro: [`infra/panel/README.md`](infra/panel/README.md).
+
+```bash
+cd infra
+./scripts/panel-init.sh --demo
+docker compose -f panel/docker-compose.panel.yml up -d --build
+```
+
 ### Cómo se probó
 
 Se probó el flujo completo contra un servidor simulado de RunPod, vLLM y el gateway: creación
@@ -304,6 +321,8 @@ registro de horas y cambio a local. **No se ha ejecutado todavía contra RunPod 
 | D-12 | Modelos caros para planificar (Opus/Sonnet) y baratos para ejecutar (DeepSeek V4) | Planificar usa pocos tokens y define la calidad; Dev y QA concentran el volumen. |
 | D-13 | Composición de roles declarativa (`infra/agents/roles.yaml`) | Modelo, entradas, salidas, herramientas MCP, puertas y presupuesto por rol, fuera del código del orquestador. |
 | D-14 | Gasto registrado en PostgreSQL del gateway con tope mensual | Sin base de datos LiteLLM no aplica el tope de gasto. |
+| D-15 | El panel lee el estado desde PostgreSQL (base `swf`) que escribe el orquestador; la lógica de estado y progreso vive en SQL | Una sola fuente de verdad, sin agentes que reporten a una API propia; el panel es reemplazable y se prueba con SQL. |
+| D-16 | Progreso ponderado por puntos de tamaño (S/M/L) y lo en curso con tope de 90 % | Mide contra la estimación de la propia fábrica sin dar por casi listo lo que no pasó QA. |
 
 ---
 
@@ -322,7 +341,7 @@ registro de horas y cambio a local. **No se ha ejecutado todavía contra RunPod 
 ## 10. Próximos pasos
 
 1. **Primera corrida real del perfil API**: smoke test, benchmark y el [ejemplo paso a paso](docs/ejemplo-api-paso-a-paso.md) ejecutado a mano; registrar costo real por paso.
-2. **Orquestador mínimo** (Python) que lea `infra/agents/roles.yaml` y encadene los roles con sus puertas y escalamiento.
+2. **Orquestador mínimo** (Python) que lea `infra/agents/roles.yaml`, encadene los roles con sus puertas y escalamiento, y registre cada paso con `infra/panel/swf_registro.py`.
 3. Primera corrida real con `poc-48gb`: validar flags, fijar la versión de la imagen de vLLM y registrar VRAM y latencias.
 4. Correr el benchmark con `poc-24gb` y comparar → decidir si 24 GB alcanzan.
 5. Conectar OpenHands como sandbox de Dev/QA.

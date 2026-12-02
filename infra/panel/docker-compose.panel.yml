@@ -1,0 +1,24 @@
+# -----------------------------------------------------------------------------
+# Panel de seguimiento de agentes. Usa el PostgreSQL del gateway (litellm-db),
+# en una base propia "swf". Requiere el gateway arriba.
+#
+#   ./scripts/panel-init.sh --demo              # base, roles, esquema (+ datos de ejemplo)
+#   docker compose -f panel/docker-compose.panel.yml up -d --build
+#   abrir http://localhost:8090
+# -----------------------------------------------------------------------------
+services:
+  panel:
+    build: .
+    container_name: fabrica-panel
+    environment:
+      DATABASE_URL: postgresql://swf_panel:${SWF_PANEL_PASSWORD:?Ejecuta scripts/panel-init.sh}@litellm-db:5432/swf
+      UMBRAL_SEGUNDOS: ${UMBRAL_SEGUNDOS:-120}
+      REFRESCO_SEGUNDOS: ${REFRESCO_SEGUNDOS:-15}
+    ports:
+      - "127.0.0.1:8090:8090"
+    networks: [fabrica]
+    restart: unless-stopped
+
+networks:
+  fabrica:
+    external: true

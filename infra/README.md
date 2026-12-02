@@ -26,6 +26,7 @@ vLLM en pod RunPod  ──(Fase 2/3)──▶  vLLM en tu GPU
 | `scripts/smoke-test.sh` | Verifica gateway, cada rol y que las tool calls lleguen estructuradas. |
 | `scripts/collect-metrics.sh` | Mide KV cache, tokens y VRAM real → para decidir qué comprar. |
 | `scripts/use-local.sh` | Cambia el gateway a vLLM local. |
+| `panel/` | Panel web de seguimiento de agentes (estado, tarea, proyecto y progreso). |
 | `bench/` | Benchmark propio con resultado verificable (tool call, spec JSON, código con tests, contexto largo). |
 
 ## Requisitos
@@ -129,6 +130,17 @@ python3 bench/run_bench.py --label api-equilibrada
 - Usa **un gateway a la vez**: el de este perfil y el del perfil local usan el mismo nombre de contenedor y puerto.
 - Antes de la primera corrida, define también un tope de gasto en la consola de cada proveedor.
 - Modo **solo Anthropic**: en `litellm_config.api.yaml`, cambia `codigo` y `qa` a `anthropic/claude-haiku-5-5` (bloque comentado).
+
+### Panel de seguimiento de agentes
+
+Página en vivo con el rol, el estado y la tarea de cada agente, el proyecto actual y su
+progreso según lo estimado. Usa el PostgreSQL de este gateway. Detalle: [`panel/README.md`](panel/README.md).
+
+```bash
+./scripts/panel-init.sh --demo        # base swf, roles, esquema y datos de ejemplo
+docker compose -f panel/docker-compose.panel.yml up -d --build
+# abrir http://localhost:8090
+```
 
 ## Reglas para que la migración no rompa nada
 
