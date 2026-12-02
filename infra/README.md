@@ -105,6 +105,31 @@ docker compose -f gateway/docker-compose.gateway.yml up -d --force-recreate
 Para el **modo híbrido**, después de `use-local.sh` edita `gateway/.env` y deja una de las
 dos URLs apuntando al pod.
 
+## Perfil API — modelos comerciales
+
+Alternativa sin GPU: el gateway apunta a Anthropic y DeepSeek en vez de vLLM.
+Composición completa y costos: [`../docs/ejemplo-api-paso-a-paso.md`](../docs/ejemplo-api-paso-a-paso.md).
+
+| Archivo | Qué hace |
+|---|---|
+| `gateway/litellm_config.api.yaml` | Nombres lógicos `arquitecto`, `planificacion`, `codigo`, `qa`, `escalamiento` (y `razonamiento` por compatibilidad), costos por token, caché de prompts automática, fallbacks y tope de gasto. |
+| `gateway/docker-compose.gateway.api.yml` | LiteLLM + PostgreSQL para registrar el gasto y aplicar el tope. Panel en `http://localhost:4000/ui`. |
+| `scripts/use-api.sh` | Genera `gateway/.env.api` con las claves de `.env`. |
+| `agents/roles.yaml` | Qué modelo, entradas, salidas, herramientas MCP, puertas y presupuesto tiene cada rol. |
+
+```bash
+cp .env.example .env        # completa ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, LITELLM_MASTER_KEY
+docker network create fabrica
+./scripts/use-api.sh
+docker compose -f gateway/docker-compose.gateway.api.yml up -d
+./scripts/smoke-test.sh
+python3 bench/run_bench.py --label api-equilibrada
+```
+
+- Usa **un gateway a la vez**: el de este perfil y el del perfil local usan el mismo nombre de contenedor y puerto.
+- Antes de la primera corrida, define también un tope de gasto en la consola de cada proveedor.
+- Modo **solo Anthropic**: en `litellm_config.api.yaml`, cambia `codigo` y `qa` a `anthropic/claude-haiku-5-5` (bloque comentado).
+
 ## Reglas para que la migración no rompa nada
 
 - **Fija la versión de vLLM.** Cuando funcione, cambia `VLLM_IMAGE` de `latest` a una versión concreta (≥ 0.19 para Qwen3.6) y usa **la misma** en local.
